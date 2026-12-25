@@ -24,6 +24,12 @@ namespace modsecurity::utils {
 
 bool urldecode_nonstrict_inplace(std::string &val,
     int &invalid_count) {
+    return urldecode_nonstrict_inplace_ext(val, true, invalid_count);
+}
+
+bool urldecode_nonstrict_inplace_ext(std::string &val,
+    bool plus_to_space,
+    int &invalid_count) {
     unsigned char *d = (unsigned char *)val.data();
     unsigned char *s = d;
     const unsigned char *e = s + val.size();
@@ -57,7 +63,7 @@ bool urldecode_nonstrict_inplace(std::string &val,
             }
         } else {
             /* Character is not a percent sign. */
-            if (*s == '+') {
+            if (plus_to_space && *s == '+') {
                 *d++ = ' ';
                 changed = true;
             } else {
@@ -91,7 +97,12 @@ std::string uri_decode(const std::string & sSrc) {
     while (pSrc < SRC_LAST_DEC) {
         if (*pSrc == '%') {
             char dec1, dec2;
+            // HEX2DEC is a char table with (char)-1 for a non-hex byte, so
+            // both sides are char; cppcheck 2.23 takes (char)-1 as 255
+            // and reports the comparison as always true.
+            // cppcheck-suppress compareValueOutOfTypeRangeError
             if ((char)-1 != (dec1 = string::HEX2DEC[*(pSrc + 1)])
+                // cppcheck-suppress compareValueOutOfTypeRangeError
                 && (char)-1 != (dec2 = string::HEX2DEC[*(pSrc + 2)])) {
                 *pEnd++ = (dec1 << 4) + dec2;
                 pSrc += 3;

@@ -46,11 +46,15 @@ class RegressionTest {
     int version_min = 0;
     std::optional<int> version_max;
     std::optional<int> github_issue;
+    std::optional<int> intervention_log_payload_enabled;
+    std::string intervention_log_payload_api;
 
     std::vector<std::pair<std::string, std::string>> request_headers;
     std::vector<std::pair<std::string, std::string>> response_headers;
     std::string request_body;
     std::string response_body;
+    int request_body_repeat = 0;
+    int response_body_repeat = 0;
     std::string response_protocol;
 
     std::string audit_log;
@@ -77,6 +81,7 @@ class RegressionTest {
 
     int http_code = 0;
     std::string redirect_url;
+    std::optional<int> intervention_log_payload_present;
 
     // fields for formatting JSON
 

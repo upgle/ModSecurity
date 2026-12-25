@@ -42,7 +42,46 @@
 #include "src/utils/geo_lookup.h"
 #include "src/actions/transformations/transformation.h"
 
+/*
+ * Platform name reported by ModSecurity::whoAmI().
+ */
+#if AIX
+#define MSC_PLATFORM_NAME "AIX"
+#elif LINUX
+#define MSC_PLATFORM_NAME "Linux"
+#elif OPENBSD
+#define MSC_PLATFORM_NAME "OpenBSD"
+#elif SOLARIS
+#define MSC_PLATFORM_NAME "Solaris"
+#elif HPUX
+#define MSC_PLATFORM_NAME "HPUX"
+#elif MACOSX
+#define MSC_PLATFORM_NAME "MacOSX"
+#elif FREEBSD
+#define MSC_PLATFORM_NAME "FreeBSD"
+#elif DRAGONFLY
+#define MSC_PLATFORM_NAME "DragonFlyBSD"
+#elif NETBSD
+#define MSC_PLATFORM_NAME "NetBSD"
+#elif WIN32
+#define MSC_PLATFORM_NAME "Windows"
+#else
+#define MSC_PLATFORM_NAME "Unknown platform"
+#endif
+
 namespace modsecurity {
+
+namespace {
+
+// Reserved internal bit; it must not be exposed as a LogProperty.
+constexpr int InterventionLogPayloadDisabledMask = 0x40000000;
+static_assert((InterventionLogPayloadDisabledMask
+    & (TextLogProperty | RuleMessageLogProperty
+        | IncludeFullHighlightLogProperty)) == 0,
+    "intervention log payload state must not overlap public "
+    "log properties");
+
+}  // namespace
 
 /**
  * @name    ModSecurity
@@ -77,7 +116,7 @@ ModSecurity::ModSecurity()
     m_user_collection(new collection::backend::InMemoryPerProcess("USER")),
 #endif
     m_connector(""),
-    m_whoami(""),
+    m_whoami("ModSecurity v" MODSECURITY_VERSION " (" MSC_PLATFORM_NAME ")"),
     m_logCb(NULL),
     m_logProperties(0) {
     UniqueId::uniqueId();
@@ -120,36 +159,13 @@ ModSecurity::~ModSecurity() {
  * @note This information maybe will be used by a log parser. If you want to
  *       update it, make it in a fashion that won't break the existent parsers.
  *       (e.g. adding extra information _only_ to the end of the string)
+ *
+ * @note The string is built in the constructor, never here: the ModSecurity
+ *       instance is shared by every transaction of the process, so this
+ *       method (called from each JSON audit log entry) must not write to it.
  */
+// cppcheck-suppress functionConst  -  keep the old signature for ABI compatibility
 const std::string& ModSecurity::whoAmI() {
-    std::string platform("Unknown platform");
-
-#if AIX
-    platform = "AIX";
-#elif LINUX
-    platform = "Linux";
-#elif OPENBSD
-    platform = "OpenBSD";
-#elif SOLARIS
-    platform = "Solaris";
-#elif HPUX
-    platform = "HPUX";
-#elif MACOSX
-    platform = "MacOSX";
-#elif FREEBSD
-    platform = "FreeBSD";
-#elif DRAGONFLY
-    platform = "DragonFlyBSD";
-#elif NETBSD
-    platform = "NetBSD";
-#elif WIN32
-    platform = "Windows";
-#endif
-
-    if (m_whoami.empty()) {
-        m_whoami = "ModSecurity v" MODSECURITY_VERSION " (" + platform + ")";
-    }
-
     return m_whoami;
 }
 
@@ -393,8 +409,24 @@ void ModSecurity::setServerLogCb(ModSecLogCb cb) {
 
 void ModSecurity::setServerLogCb(ModSecLogCb cb, int properties) { // cppcheck-suppress funcArgNamesDifferentUnnamed - this is a false positive
     m_logCb = (ModSecLogCb) cb;
-    m_logProperties = properties;
+    m_logProperties = (m_logProperties & InterventionLogPayloadDisabledMask)
+        | (properties & ~InterventionLogPayloadDisabledMask);
 }
+
+
+void ModSecurity::setInterventionLogPayloadEnabled(bool enabled) {
+    if (enabled) {
+        m_logProperties &= ~InterventionLogPayloadDisabledMask;
+    } else {
+        m_logProperties |= InterventionLogPayloadDisabledMask;
+    }
+}
+
+
+bool ModSecurity::isInterventionLogPayloadEnabled() const {
+    return (m_logProperties & InterventionLogPayloadDisabledMask) == 0;
+}
+
 
 /**
  * @name    msc_set_log_cb
@@ -410,6 +442,25 @@ void ModSecurity::setServerLogCb(ModSecLogCb cb, int properties) { // cppcheck-s
  */
 extern "C" void msc_set_log_cb(ModSecurity *msc, ModSecLogCb cb) {
     msc->setServerLogCb(cb);
+}
+
+
+/**
+ * @name    msc_set_intervention_log_payload_enabled
+ * @brief   Control generation of the intervention log payload.
+ *
+ * Connectors that do not consume ModSecurityIntervention::log may disable it
+ * to avoid formatting and copying unused text. The setting applies to the
+ * ModSecurity instance and every transaction created from it. Configure it
+ * before publishing the instance to worker threads.
+ *
+ * @param msc A non-NULL ModSecurity instance.
+ * @param enabled Zero to disable the payload, nonzero to enable it.
+ *
+ */
+extern "C" void msc_set_intervention_log_payload_enabled(ModSecurity *msc,
+    int enabled) {
+    msc->setInterventionLogPayloadEnabled(enabled != 0);
 }
 
 /**
